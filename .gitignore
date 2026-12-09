@@ -1,0 +1,10 @@
+/target/
+/dist/
+/__pycache__/
+/.env
+/.env.*
+*.log
+*.sqlite*
+*.jsonl*
+*.exe
+*.pdb
