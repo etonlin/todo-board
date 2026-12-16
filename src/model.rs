@@ -280,17 +280,19 @@ impl State {
             .iter()
             .filter(|c| !attached.contains(c.id.as_str()))
             .collect();
+        let priority = |c: &Conversation| match self.display_status(c) {
+            Status::Running => 0,
+            Status::Finished => 1,
+            Status::Unknown => 2,
+        };
         rows.sort_unstable_by(|a, b| {
-            (b.status == Status::Running)
-                .cmp(&(a.status == Status::Running))
+            priority(a)
+                .cmp(&priority(b))
                 .then_with(|| b.activity.cmp(&a.activity))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let running = rows
-            .iter()
-            .take_while(|c| c.status == Status::Running)
-            .count();
-        rows.truncate(running.max(4));
+        let unacknowledged = rows.iter().take_while(|c| priority(c) < 2).count();
+        rows.truncate(unacknowledged.max(4));
         rows
     }
 }
@@ -308,30 +310,44 @@ mod tests {
         }
     }
     #[test]
-    fn running_is_not_capped_and_only_free_rows_count() {
-        let mut s = State::default();
-        s.add("first");
-        let feed: Vec<_> = (1..=8)
-            .map(|i| {
-                c(
-                    i,
-                    if i <= 5 {
-                        Status::Running
-                    } else {
-                        Status::Finished
-                    },
-                )
-            })
-            .collect();
-        assert_eq!(s.free_rows(&feed).len(), 5);
-        s.attach(s.todos[0].id, feed[0].clone());
-        s.attach(s.todos[0].id, feed[1].clone());
+    fn running_and_finished_are_not_capped() {
+        let s = State::default();
+        let mut feed: Vec<_> = (1..=5).map(|i| c(i, Status::Running)).collect();
+        feed.extend((6..=10).map(|i| c(i, Status::Finished)));
+        feed.push(c(11, Status::Unknown));
         let shown: Vec<_> = s
             .free_rows(&feed)
             .into_iter()
             .map(|c| c.id.as_str())
             .collect();
-        assert_eq!(shown, ["5", "4", "3", "8"]);
+        assert_eq!(shown, ["5", "4", "3", "2", "1", "10", "9", "8", "7", "6"]);
+    }
+
+    #[test]
+    fn acknowledged_rows_only_fill_vacancies_by_recency() {
+        let mut s = State::default();
+        s.add("first");
+        let feed = [
+            c(1, Status::Running),
+            c(2, Status::Running),
+            c(3, Status::Finished),
+            c(4, Status::Finished),
+            c(5, Status::Unknown),
+            c(6, Status::Finished),
+        ];
+        let shown = |s: &State| -> Vec<&str> {
+            s.free_rows(&feed)
+                .into_iter()
+                .map(|c| c.id.as_str())
+                .collect()
+        };
+        assert_eq!(shown(&s), ["2", "1", "6", "4", "3"]);
+        assert!(s.acknowledge(&feed[5]));
+        assert_eq!(shown(&s), ["2", "1", "4", "3"]);
+        assert!(s.acknowledge(&feed[2]));
+        assert_eq!(shown(&s), ["2", "1", "4", "6"]);
+        assert!(s.attach(s.todos[0].id, feed[3].clone()));
+        assert_eq!(shown(&s), ["2", "1", "6", "5"]);
     }
     #[test]
     fn moves_archives_and_restores_without_reattaching() {
